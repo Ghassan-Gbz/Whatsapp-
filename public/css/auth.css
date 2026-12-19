@@ -1,0 +1,16 @@
+/* Authentication, verification and blocked screens */
+.auth-screen{position:absolute;inset:0;overflow-y:auto;display:flex;align-items:center;justify-content:center;padding:24px 18px calc(24px + var(--safe-b));background:radial-gradient(circle at 50% 0%,#12305c 0%,var(--bg) 60%)}
+[data-theme="light"] .auth-screen{background:radial-gradient(circle at 50% 0%,#cfe6ff 0%,var(--bg) 60%)}
+.auth-glow{position:absolute;width:320px;height:320px;border-radius:50%;background:var(--grad);filter:blur(120px);opacity:.18;top:-100px;right:-80px;pointer-events:none}
+.auth-card{position:relative;width:100%;max-width:400px;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:28px;padding:26px 22px;box-shadow:var(--shadow);margin:auto}
+.auth-logo{display:block;margin:0 auto 10px;border-radius:20px;box-shadow:0 10px 30px rgba(37,217,160,.25)}
+.auth-title{text-align:center;font-size:26px;font-weight:800;letter-spacing:-.02em;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.auth-sub{text-align:center;color:var(--muted);margin:2px 0 18px;font-size:14px}
+.auth-links{display:flex;justify-content:space-between;gap:10px;margin-top:16px;font-size:14px;flex-wrap:wrap}
+.auth-foot{text-align:center;color:var(--muted);font-size:11.5px;margin-top:20px}
+.pw{position:relative}.pw .input{padding-right:48px}.pw-toggle{position:absolute;right:2px;top:1px;color:var(--muted)}
+.reg-photo{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:14px}.reg-photo small{color:var(--muted);font-size:12px}
+.photo-pick{position:relative;border-radius:50%}.photo-badge{position:absolute;right:-2px;bottom:-2px;width:30px;height:30px;border-radius:50%;background:var(--grad);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;border:3px solid var(--surface)}
+.verify{display:flex;flex-direction:column;gap:12px;align-items:stretch}.verify h2{text-align:center}
+.verify-ic{width:76px;height:76px;margin:6px auto;border-radius:50%;background:rgba(37,217,160,.13);color:var(--accent);display:flex;align-items:center;justify-content:center}.verify-ic.warn{background:rgba(255,176,32,.14);color:var(--warn)}
+.check-row{display:flex;align-items:center;gap:8px;justify-content:center;padding:4px;font-size:14px}.check-row.ok{color:var(--accent)}.check-row.bad{color:var(--danger)}

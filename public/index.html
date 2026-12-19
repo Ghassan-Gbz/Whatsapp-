@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>GBZ Chat</title>
+  <meta name="description" content="GBZ Chat — Premium Real-Time Messaging. Developed by Ghassan Bin Zia.">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GBZ Chat">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg">
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+  <style>
+    /* Critical splash styles: prevents a white/black flash before CSS loads */
+    html,body{margin:0;height:100%;background:#070b14}
+    .splash{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle at 50% 30%,#10264a,#070b14 70%);color:#8a96b0;font:14px system-ui,sans-serif}
+    .splash img{width:84px;height:84px;border-radius:22px;animation:pulse 1.6s ease-in-out infinite}
+    @keyframes pulse{50%{transform:scale(1.06);opacity:.85}}
+  </style>
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/auth.css">
+  <link rel="stylesheet" href="css/chat.css">
+  <link rel="stylesheet" href="css/groups.css">
+  <link rel="stylesheet" href="css/admin.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+  <div id="root">
+    <div class="splash" id="splash"><img src="assets/images/logo.svg" alt=""><span>GBZ Chat</span></div>
+  </div>
+  <noscript><p style="color:#fff;padding:24px;font-family:sans-serif">GBZ Chat needs JavaScript enabled.</p></noscript>
+  <script>
+    // If the module bundle can't load (offline on first run, blocked CDN), say so instead of hanging.
+    setTimeout(function () {
+      if (!window.__gbzBooted) {
+        var s = document.getElementById('splash');
+        if (s) s.innerHTML = '<span style="max-width:280px;text-align:center;line-height:1.5">GBZ Chat could not start. Check your internet connection (the Firebase SDK loads from gstatic.com) and reload.</span><button onclick="location.reload()" style="padding:10px 18px;border-radius:12px;border:0;background:#25d9a0;color:#04201a;font-weight:600">Reload</button>';
+      }
+    }, 12000);
+  </script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

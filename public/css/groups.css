@@ -1,0 +1,17 @@
+/* Groups, communities, channels, statuses, people pickers */
+.invite{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.invite code{background:var(--surface2);padding:3px 8px;border-radius:8px}.invite small{flex:1;color:var(--muted);min-width:120px}
+.pp-list{max-height:48dvh;overflow-y:auto;margin:10px 0}
+.post{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px;margin-bottom:12px}.post .m-img{width:100%;cursor:default}.post .meta{justify-content:flex-start;gap:12px;opacity:.7;margin-top:8px}.post .meta .icon-btn{margin-left:auto}
+.post-box textarea{margin-bottom:8px}.row-actions{display:flex;align-items:center;gap:8px}
+/* status composer / viewer */
+.status-compose{min-height:260px;border-radius:20px;display:flex;flex-direction:column;justify-content:center;padding:16px;margin-bottom:10px;transition:background .25s}
+.status-compose textarea{background:transparent;border:0;outline:none;color:#fff;text-align:center;font-size:22px;font-weight:600;resize:none;width:100%}.status-compose textarea::placeholder{color:rgba(255,255,255,.6)}
+.sc-img{display:flex;justify-content:center;margin-bottom:10px}.sc-img img{max-width:100%;max-height:260px;border-radius:14px}
+.bg-row{display:flex;gap:10px;justify-content:center;margin-bottom:8px}.bg-dot{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.4)}
+.status-view{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;color:#fff}
+.progress{display:flex;gap:4px;padding:calc(10px + var(--safe-t)) 10px 6px}.progress span{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}.progress span.done i{width:100%}.progress i{display:block;height:100%;width:0;background:#fff}.progress span.run i{animation:fill linear forwards}@keyframes fill{to{width:100%}}
+.sv-head{display:flex;align-items:center;gap:10px;padding:4px 8px;position:relative;z-index:2}.sv-head div{display:flex;flex-direction:column}.sv-head small{opacity:.75}
+.sv-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px;min-height:0}.sv-body img{max-width:100%;max-height:70%;object-fit:contain;border-radius:8px}
+.sv-body p.big{font-size:28px;font-weight:700;text-align:center;line-height:1.25;padding:0 14px;overflow-wrap:anywhere}.sv-body p.cap{background:rgba(0,0,0,.5);padding:8px 14px;border-radius:12px;text-align:center}
+.sv-views{align-self:center;margin-bottom:calc(16px + var(--safe-b));background:rgba(0,0,0,.45);padding:9px 16px;border-radius:20px;display:flex;gap:8px;align-items:center;color:#fff}
+.sv-head .icon-btn{color:#fff}

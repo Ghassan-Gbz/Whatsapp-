@@ -1,0 +1,502 @@
+rules_version = '2';
+
+// GBZ Chat — Firestore security rules (Spark plan, no Cloud Functions).
+// All authorization is enforced HERE, never by hidden buttons or client flags.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+    function authed() { return request.auth != null; }
+    function verified() {
+      return authed() && request.auth.token.email_verified == true;
+    }
+    function me() { return request.auth.uid; }
+
+    // Owner needs ALL THREE: uid, email and a verified email.
+    function isOwner() {
+      return authed()
+        && request.auth.uid == "Koi04hngouay3balYgsRfkOrcRR2"
+        && request.auth.token.email == "gbzkhan8@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+
+    function docs() { return /databases/$(database)/documents; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function metaPath(uid, name) { return /databases/$(database)/documents/users/$(uid)/meta/$(name); }
+    function chatPath(id) { return /databases/$(database)/documents/chats/$(id); }
+
+    // Application-level restriction set by the owner (NOT the same as disabling the Auth account).
+    function notRestricted() {
+      return !exists(userPath(me())) || get(userPath(me())).data.get('restricted', false) != true;
+    }
+
+    function str(v, max) { return v is string && v.size() <= max; }
+    // Image data URL: empty, or jpeg/webp base64 data URL of at most 50,000 bytes.
+    function img(v) {
+      return v is string && (v == '' ||
+        (v.size() <= 50000 && v.matches('data:image/(jpeg|webp);base64,.*')));
+    }
+
+    function dmId(a, b) { return a < b ? 'dm_' + a + '_' + b : 'dm_' + b + '_' + a; }
+    function idHasMe(id) { return id.split('_').hasAny([request.auth.uid]); }
+    function otherOf(d) { return d.members[0] == me() ? d.members[1] : d.members[0]; }
+
+    // Has `a` blocked `b`?
+    function blocked(a, b) {
+      return exists(metaPath(a, 'private'))
+        && get(metaPath(a, 'private')).data.get('blocked', []).hasAny([b]);
+    }
+
+    function isMember(id) {
+      return exists(chatPath(id)) && me() in get(chatPath(id)).data.members;
+    }
+    function isChatAdmin(id) {
+      return exists(chatPath(id)) && get(chatPath(id)).data.get('admins', []).hasAny([me()]);
+    }
+    function isGroupType(t) { return t == 'group' || t == 'community'; }
+
+    // ------------------------------------------------------------------
+    // Application configuration (owner-managed)
+    // ------------------------------------------------------------------
+    match /app_config/{docId} {
+      allow get: if docId == 'public' || verified();
+      allow list: if verified();
+      allow create, update, delete: if isOwner();
+    }
+
+    // Owner authorization probe: only the verified owner can read/write.
+    match /owner_check/{docId} {
+      allow read, write: if isOwner();
+    }
+
+    // ------------------------------------------------------------------
+    // Username reservations
+    // ------------------------------------------------------------------
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if authed()
+        && name.matches('[a-z0-9_]{3,20}')
+        && !(name in ['admin','administrator','owner','support','system','gbz','root','moderator'])
+        && request.resource.data.keys().hasOnly(['uid','createdAt'])
+        && request.resource.data.uid == me()
+        && request.resource.data.createdAt == request.time;
+      allow delete: if authed() && (resource.data.uid == me() || isOwner());
+    }
+
+    // ------------------------------------------------------------------
+    // Users
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if authed() && uid == me();
+      allow get, list: if verified();
+
+      allow create: if authed() && uid == me()
+        && request.resource.data.keys().hasOnly(['name','nameLower','username','createdAt','restricted'])
+        && request.resource.data.keys().hasAll(['name','nameLower','username','createdAt','restricted'])
+        && str(request.resource.data.name, 50) && request.resource.data.name.size() >= 1
+        && request.resource.data.nameLower == request.resource.data.name.lower()
+        && request.resource.data.username.matches('[a-z0-9_]{3,20}')
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.restricted == false
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == me();
+
+      // Users may only change their display name; role/restriction fields are owner-only.
+      allow update: if
+        (verified() && uid == me()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','nameLower'])
+          && str(request.resource.data.name, 50) && request.resource.data.name.size() >= 1
+          && request.resource.data.nameLower == request.resource.data.name.lower())
+        || (isOwner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['restricted','restrictedReason','restrictedAt'])
+          && request.resource.data.restricted is bool);
+
+      allow delete: if authed() && uid == me();
+
+      // Per-field privacy documents. Visibility is enforced HERE, per document.
+      //   photo, bio, lastseen, online -> readable according to their `vis` field
+      //   private                      -> owner of the document only
+      match /meta/{docId} {
+        function canSee(vis) {
+          return vis == 'everyone'
+            || (vis == 'contacts' && exists(chatPath(dmId(uid, me())))
+                && !blocked(uid, me()));
+        }
+        allow read: if authed() && uid == me();
+        allow read: if verified() && docId in ['photo','bio','lastseen','online']
+          && canSee(resource.data.get('vis', 'nobody'));
+
+        function visOk(v) { return v in ['everyone','contacts','nobody']; }
+        function validMeta(d) {
+          return (docId == 'photo' && d.keys().hasOnly(['photoURL','vis']) && img(d.photoURL) && visOk(d.vis))
+            || (docId == 'bio' && d.keys().hasOnly(['bio','vis']) && str(d.bio, 200) && visOk(d.vis))
+            || (docId == 'lastseen' && d.keys().hasOnly(['lastSeen','vis']) && d.lastSeen is timestamp && visOk(d.vis))
+            || (docId == 'online' && d.keys().hasOnly(['online','ts','vis']) && d.online is bool && d.ts is timestamp && visOk(d.vis))
+            || (docId == 'private'
+                && d.keys().hasOnly(['blocked','mutedStatus','privacy','notif','chatPrefs'])
+                && d.blocked is list && d.blocked.size() <= 500
+                && d.mutedStatus is list && d.mutedStatus.size() <= 500
+                && d.privacy is map && d.notif is map && d.chatPrefs is map);
+        }
+        allow create, update: if authed() && uid == me() && validMeta(request.resource.data);
+        allow delete: if authed() && uid == me();
+      }
+
+      // Web-push tokens: strictly owned by the authenticated user.
+      match /pushTokens/{tokenId} {
+        allow read, delete: if verified() && uid == me();
+        allow create, update: if verified() && uid == me()
+          && request.resource.data.keys().hasOnly(['token','ua','createdAt','updatedAt','enabled'])
+          && str(request.resource.data.token, 400);
+      }
+
+      // In-app notifications. Others may create (not forge sender), owner of inbox reads/clears.
+      match /notifications/{nid} {
+        allow read, delete: if verified() && uid == me();
+        allow update: if verified() && uid == me()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create: if verified() && notRestricted() && uid != me()
+          && request.resource.data.keys().hasOnly(['type','fromId','fromName','text','chatId','createdAt','read'])
+          && request.resource.data.fromId == me()
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.read == false
+          && str(request.resource.data.text, 300)
+          && str(request.resource.data.fromName, 60)
+          && !blocked(uid, me());
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Chats (self, direct, group, community)
+    // ------------------------------------------------------------------
+    function chatKeys() {
+      return ['type','members','admins','createdBy','createdAt','name','desc','photoURL',
+              'announceOnly','joinApproval','groups','lastMessage','lastMessageAt',
+              'unread','typing','pinned','ttl'];
+    }
+    function validGroupFields(d) {
+      return d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && str(d.get('desc', ''), 300)
+        && img(d.get('photoURL', ''))
+        && d.get('announceOnly', false) is bool
+        && d.get('joinApproval', false) is bool
+        && d.get('groups', []) is list && d.get('groups', []).size() <= 50;
+    }
+    function validDm(id, d) {
+      return d.members.size() == 2 && me() in d.members && d.members[0] != d.members[1]
+        && id == dmId(d.members[0], d.members[1])
+        && exists(userPath(otherOf(d)))
+        && !blocked(otherOf(d), me()) && !blocked(me(), otherOf(d));
+    }
+    function validGroup(d) {
+      return d.createdBy == me() && d.admins == [me()] && me() in d.members
+        && d.members.size() <= 100 && validGroupFields(d)
+        && (d.type == 'group' || d.get('announceOnly', false) == true);
+    }
+    function validChatCreate(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(chatKeys())
+        && d.keys().hasAll(['type','members','createdAt','lastMessageAt','unread','typing'])
+        && d.createdAt == request.time
+        && ((d.type == 'self' && id == 'self_' + me() && d.members == [me()])
+          || (d.type == 'dm' && validDm(id, d))
+          || (isGroupType(d.type) && validGroup(d)));
+    }
+
+    function affected() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Any member: message metadata only. Group settings stay admin-only.
+    function metaUpdate() {
+      let allowed = isGroupType(resource.data.type)
+        ? ['lastMessage','lastMessageAt','unread','typing']
+        : ['lastMessage','lastMessageAt','unread','typing','pinned','ttl'];
+      return affected().hasOnly(allowed)
+        && (!affected().hasAny(['typing'])
+            || request.resource.data.typing.diff(resource.data.typing).affectedKeys().hasOnly([me()]))
+        && (!affected().hasAny(['unread'])
+            || request.resource.data.unread.diff(resource.data.unread).affectedKeys().hasOnly(resource.data.members));
+    }
+    // Group administrators: everything except identity fields. Role values are never client-trusted
+    // because only existing admins can write `admins`, and admins must stay a subset of members.
+    function adminUpdate() {
+      return me() in resource.data.admins
+        && affected().hasOnly(chatKeys())
+        && !affected().hasAny(['type','createdBy','createdAt'])
+        && request.resource.data.members.size() <= 100
+        && request.resource.data.admins.size() >= 1
+        && request.resource.data.admins.toSet().difference(request.resource.data.members.toSet()).size() == 0
+        && validGroupFields(request.resource.data);
+    }
+    // A member may only remove THEMSELVES (and their own admin role).
+    function leaveUpdate() {
+      return affected().hasOnly(['members','admins'])
+        && request.resource.data.members.toSet().difference(resource.data.members.toSet()).size() == 0
+        && resource.data.members.toSet().difference(request.resource.data.members.toSet()).hasOnly([me()])
+        && request.resource.data.admins.toSet().difference(resource.data.admins.toSet()).size() == 0
+        && resource.data.admins.toSet().difference(request.resource.data.admins.toSet()).hasOnly([me()])
+        && (request.resource.data.admins.size() >= 1 || request.resource.data.members.size() == 0);
+    }
+    // Joining through an invite: the join document (validated against the invite) must be created
+    // in the same batch, and may only add the caller to `members`.
+    function joinUpdate(id) {
+      let jp = /databases/$(database)/documents/chats/$(id)/joins/$(me());
+      return affected().hasOnly(['members'])
+        && !(me() in resource.data.members)
+        && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([me()])
+        && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0
+        && request.resource.data.members.size() <= 100
+        && !exists(jp) && existsAfter(jp);
+    }
+
+    match /chats/{chatId} {
+      // `resource == null` lets a user probe a not-yet-created direct/self chat that contains their uid.
+      allow get: if verified() && (resource == null ? idHasMe(chatId) : me() in resource.data.members);
+      allow list: if verified() && me() in resource.data.members;
+      // Owner may see group/community METADATA for moderation, never direct chats.
+      allow get, list: if isOwner() && resource != null && isGroupType(resource.data.type);
+
+      allow create: if verified() && notRestricted() && validChatCreate(chatId);
+
+      // metaUpdate (typing/unread/lastMessage) skips the restriction lookup to save billed rule reads;
+      // restricted users still cannot create messages or change group settings.
+      allow update: if verified() && me() in resource.data.members
+        && (metaUpdate() || (isGroupType(resource.data.type) && notRestricted() && (adminUpdate() || leaveUpdate())));
+      allow update: if verified() && notRestricted() && isGroupType(resource.data.type) && joinUpdate(chatId);
+      allow update: if isOwner() && isGroupType(resource.data.type)
+        && affected().hasOnly(['announceOnly','joinApproval','name','desc','photoURL']);
+
+      allow delete: if isOwner() && isGroupType(resource.data.type);
+
+      // ---------------- Messages ----------------
+      match /messages/{msgId} {
+        function chat() { return get(chatPath(chatId)).data; }
+
+        allow get, list: if verified() && isMember(chatId);
+        allow get, list: if isOwner() && isGroupType(chat().type);
+
+        function canSend() {
+          let c = chat();
+          return (c.type != 'dm' || (!blocked(otherOf(c), me()) && !blocked(me(), otherOf(c))))
+            && (!isGroupType(c.type) || !c.get('announceOnly', false) || me() in c.admins);
+        }
+        function validNew(d) {
+          return d.keys().hasOnly(['senderId','text','type','image','createdAt','editedAt','deletedFor',
+                'deletedForEveryone','replyTo','reactions','readBy','deliveredTo','expiresAt','starredBy',
+                'forwarded','mentions'])
+            && d.keys().hasAll(['senderId','text','type','createdAt','deletedFor','deletedForEveryone',
+                'reactions','readBy','deliveredTo'])
+            && d.senderId == me()
+            && d.createdAt == request.time
+            && d.type in ['text','image']
+            && str(d.text, 4000)
+            && (d.type != 'text' || d.text.size() > 0)
+            && (d.type != 'image' || (d.get('image', '') != '' && img(d.image)))
+            && d.get('editedAt', null) == null
+            && d.deletedFor == [] && d.deletedForEveryone == false && d.reactions == {}
+            && d.readBy == [me()] && d.deliveredTo == [me()]
+            && d.get('starredBy', []) == []
+            && (d.get('expiresAt', null) == null || d.expiresAt > request.time)
+            && (d.get('replyTo', null) == null
+                || (d.replyTo is map && d.replyTo.keys().hasOnly(['id','text','senderId','type'])))
+            && d.get('forwarded', false) is bool
+            && d.get('mentions', []) is list && d.get('mentions', []).size() <= 20;
+        }
+        allow create: if verified() && notRestricted() && isMember(chatId) && canSend()
+          && validNew(request.resource.data);
+
+        function maff() { return request.resource.data.diff(resource.data).affectedKeys(); }
+        // Change a list by adding/removing ONLY the caller's uid.
+        function onlyMine(k) {
+          return maff().hasOnly([k])
+            && request.resource.data[k].toSet().difference(resource.data[k].toSet()).hasOnly([me()])
+            && resource.data[k].toSet().difference(request.resource.data[k].toSet()).hasOnly([me()]);
+        }
+        function editOk() {
+          return resource.data.senderId == me()
+            && resource.data.type == 'text'
+            && resource.data.deletedForEveryone == false
+            && maff().hasOnly(['text','editedAt'])
+            && request.time < resource.data.createdAt + duration.value(15, 'm')
+            && request.resource.data.editedAt == request.time
+            && str(request.resource.data.text, 4000) && request.resource.data.text.size() > 0;
+        }
+        function deleteForEveryoneOk() {
+          return (resource.data.senderId == me() || isChatAdmin(chatId))
+            && maff().hasOnly(['deletedForEveryone','text','image'])
+            && request.resource.data.deletedForEveryone == true
+            && request.resource.data.text == ''
+            && request.resource.data.get('image', '') == '';
+        }
+        function reactionOk() {
+          return maff().hasOnly(['reactions'])
+            && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([me()])
+            && str(request.resource.data.reactions.get(me(), ''), 16);
+        }
+        allow update: if verified() && isMember(chatId)
+          && (onlyMine('readBy') || onlyMine('deliveredTo') || onlyMine('deletedFor') || onlyMine('starredBy')
+              || (notRestricted() && (editOk() || deleteForEveryoneOk() || reactionOk())));
+
+        // Hard delete is only for EXPIRED messages (opportunistic cleanup) or owner moderation of groups.
+        allow delete: if verified() && isMember(chatId)
+          && resource.data.get('expiresAt', null) != null && resource.data.expiresAt <= request.time;
+        allow delete: if isOwner() && isGroupType(chat().type);
+      }
+
+      // ---------------- Join documents (invite redemption) ----------------
+      match /joins/{joinUid} {
+        function invite() { return get(/databases/$(database)/documents/invites/$(request.resource.data.code)).data; }
+        allow create: if verified() && notRestricted() && joinUid == me()
+          && request.resource.data.keys().hasOnly(['code','createdAt'])
+          && request.resource.data.createdAt == request.time
+          && invite().chatId == chatId
+          && invite().revoked == false
+          && invite().expiresAt > request.time
+          && invite().requireApproval == false;
+        allow read: if verified() && (joinUid == me() || isChatAdmin(chatId));
+        allow delete: if verified() && (joinUid == me() || isChatAdmin(chatId));
+      }
+
+      // ---------------- Join requests (approval-required groups) ----------------
+      match /requests/{reqUid} {
+        function inviteR() { return get(/databases/$(database)/documents/invites/$(request.resource.data.code)).data; }
+        allow create: if verified() && notRestricted() && reqUid == me()
+          && request.resource.data.keys().hasOnly(['code','name','createdAt'])
+          && request.resource.data.createdAt == request.time
+          && str(request.resource.data.name, 60)
+          && inviteR().chatId == chatId
+          && inviteR().revoked == false
+          && inviteR().expiresAt > request.time;
+        allow read: if verified() && (reqUid == me() || isChatAdmin(chatId));
+        allow delete: if verified() && (reqUid == me() || isChatAdmin(chatId));
+      }
+    }
+
+    // Owner-only expired-message purge via collection group query.
+    match /{path=**}/messages/{msgId} {
+      allow list: if isOwner() && resource.data.get('expiresAt', null) != null;
+      allow delete: if isOwner() && resource.data.get('expiresAt', null) != null
+        && resource.data.expiresAt <= request.time;
+    }
+
+    // ------------------------------------------------------------------
+    // Invitation codes
+    // ------------------------------------------------------------------
+    match /invites/{code} {
+      allow get: if verified();
+      allow list: if verified() && isChatAdmin(resource.data.chatId);
+      allow create: if verified() && notRestricted()
+        && request.resource.data.keys().hasOnly(['chatId','chatName','desc','type','createdBy','createdAt','expiresAt','revoked','requireApproval'])
+        && request.resource.data.createdBy == me()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
+        && request.resource.data.revoked == false
+        && code.size() >= 16 && code.size() <= 40
+        && isChatAdmin(request.resource.data.chatId);
+      allow update: if verified() && isChatAdmin(resource.data.chatId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked']);
+      allow delete: if verified() && isChatAdmin(resource.data.chatId);
+    }
+
+    // ------------------------------------------------------------------
+    // 24-hour statuses
+    // ------------------------------------------------------------------
+    match /statuses/{sid} {
+      allow get, list: if verified() && me() in resource.data.audience;
+      allow create: if verified() && notRestricted()
+        && request.resource.data.keys().hasOnly(['authorId','authorName','authorUsername','type','text','image','bg','createdAt','expiresAt','audience','views'])
+        && request.resource.data.keys().hasAll(['authorId','type','createdAt','expiresAt','audience','views'])
+        && request.resource.data.authorId == me()
+        && request.resource.data.type in ['text','image']
+        && str(request.resource.data.get('text', ''), 700)
+        && img(request.resource.data.get('image', ''))
+        && (request.resource.data.type != 'image' || request.resource.data.get('image', '') != '')
+        && request.resource.data.createdAt == request.time
+        // The client cannot compute request.time + 24h exactly, so accept a tolerance window around 24h.
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt >= request.time + duration.value(23, 'h') + duration.value(45, 'm')
+        && request.resource.data.expiresAt <= request.time + duration.value(24, 'h') + duration.value(15, 'm')
+        && request.resource.data.audience is list
+        && request.resource.data.audience.size() >= 1 && request.resource.data.audience.size() <= 500
+        && me() in request.resource.data.audience
+        && request.resource.data.views == {};
+      // Audience members may record their own view only.
+      allow update: if verified() && me() in resource.data.audience
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
+        && request.resource.data.views.diff(resource.data.views).affectedKeys().hasOnly([me()])
+        && request.resource.data.views[me()] == request.time;
+      allow delete: if verified() && (resource.data.authorId == me() || isOwner());
+    }
+
+    // ------------------------------------------------------------------
+    // Official channels
+    // ------------------------------------------------------------------
+    match /channels/{cid} {
+      allow read: if verified();
+      allow create, update: if isOwner()
+        && request.resource.data.official == true
+        && str(request.resource.data.name, 60) && request.resource.data.name.size() >= 1
+        && str(request.resource.data.get('description', ''), 400)
+        && img(request.resource.data.get('photoURL', ''))
+        && request.resource.data.get('admins', []) is list;
+      allow delete: if isOwner();
+
+      match /followers/{fuid} {
+        allow read: if verified();
+        allow create: if verified() && fuid == me()
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow delete: if verified() && fuid == me();
+      }
+
+      match /posts/{pid} {
+        function canPost() {
+          return isOwner() || (verified() && notRestricted()
+            && get(/databases/$(database)/documents/channels/$(cid)).data.get('admins', []).hasAny([me()]));
+        }
+        allow read: if verified();
+        allow create: if canPost()
+          && request.resource.data.keys().hasOnly(['text','image','authorId','createdAt','views'])
+          && request.resource.data.authorId == me()
+          && request.resource.data.createdAt == request.time
+          && str(request.resource.data.get('text', ''), 2000)
+          && img(request.resource.data.get('image', ''))
+          && (request.resource.data.get('text', '') != '' || request.resource.data.get('image', '') != '')
+          && request.resource.data.views == 0;
+        // Approximate view counter: anyone may increment by exactly 1 (not de-duplicated server-side).
+        allow update: if isOwner()
+          || (verified() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
+              && request.resource.data.views == resource.data.views + 1);
+        allow delete: if canPost();
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Reports & moderation log
+    // ------------------------------------------------------------------
+    match /reports/{rid} {
+      allow create: if verified() && notRestricted()
+        && request.resource.data.keys().hasOnly(['type','targetId','targetName','chatId','msgId','snapshot','reporterId','reason','details','createdAt','status'])
+        && request.resource.data.keys().hasAll(['type','targetId','reporterId','reason','createdAt','status'])
+        && request.resource.data.type in ['user','group','message','channel']
+        && request.resource.data.reporterId == me()
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.status == 'open'
+        && str(request.resource.data.reason, 100)
+        && str(request.resource.data.get('details', ''), 1000)
+        && str(request.resource.data.get('snapshot', ''), 500);
+      allow read, update, delete: if isOwner();
+
+      match /log/{lid} {
+        allow read, create, update, delete: if isOwner();
+      }
+    }
+    match /{path=**}/log/{lid} {
+      allow read: if isOwner();
+    }
+
+    // Everything else is denied by default.
+  }
+}
